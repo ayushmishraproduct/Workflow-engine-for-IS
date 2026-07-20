@@ -1,0 +1,117 @@
+## Automated & Manual Voice Bot Campaign Orchestration System
+
+## 1. Executive Summary & Objective
+
+To build a highly configurable, rule-engine-driven voice bot orchestration platform. This feature empowers internal ops and growth teams to automate tele-calling campaigns based on real-time application **Stages**, schedule bulk lead campaigns, and provide manual 1-by-1 dialing. The core objective is to maximize funnel conversion while optimizing operations through modular AI prompt blocks and granular targeting (GILE and operational filters).
+
+## 2. Core Modules & Enhancements
+
+### Module 1: Audience & Targeting Engine (GILE + Additional Filters)
+
+To avoid conflicting workflows, the rule engine must evaluate criteria hierarchically.
+
+**Enhancement (Gap Filled):** Workflows will be evaluated from **Most Specific ➔ Most Generic**. If a lead matches an "Institute-level" rule, it overrides a "Group-level" rule.
+
+- **GILE Grouping Hierarchy:**
+    - **Group:** (e.g., Amity, Aakash, Allen)
+    - **Institute:** (Nested under Group, e.g., Amity Noida, Amity Gurgaon)
+    - **Location:** Geographies broken down by **State** and **City**.
+    - **Education Type:** (e.g., CBSE, ICSE, IB, State Board, Higher Ed).
+- **Additional Operational Filters:**
+    - **Lead Type:** New Lead vs. Existing Lead.
+    - **Application Status:** Incomplete, Complete, Retention.
+
+### Module 2: Modular Prompt Block Builder
+
+Instead of rewriting scripts, users can build a reusable library of prompt components.
+
+```
++-----------------------------------------------------------------------+
+|  BLOCK NAME: Aakash_Incomplete_Remind                                |
+|  [ Hi {{student_name}}, we noticed you left your application for      |
+|    {{institute_name}} incomplete at the {{stage_name}} stage... ]     |
++-----------------------------------------------------------------------+
+```
+
+- **Prompt Configuration:**
+    - Define a unique block name.
+    - Input prompt text combining static strings and dynamic variables using the `{{variable_name}}` syntax.
+- **System-Defined Variables Allowed (Gap Filled):**
+    - `{{customer_name}}`, `{{student_name}}`, `{{group_name}}`, `{{institute_name}}`, `{{current_stage}}`, `{{pending_amount}}`, `{{due_date}}`.
+- **Enhancement (Gap Filled - Validation):** The system must parse text on save. If an unapproved variable (e.g., `{{random_text}}`) is typed, prevent saving and highlight the error.
+
+### Module 3: Rule & Workflow Engine (Triggers & Retries)
+
+This module allows users to define exactly *when* and *how* a bot calls a user based on **Stages**.
+
+- **Trigger Types:**
+    - **Stage-Based:** Monitors the Application Stage lifecycle (as defined in your Stage Diagram, e.g., *Credit Review -> Incomplete Application* or *Allen/Aakash Process -> Consent + Fee Receipt*).
+- **Workflow Execution Parameters:**
+    - **Timing:** "Before" or "After" entering a specific Stage.
+    - **Delay Duration:** Options for `Immediate` or `X minutes/hours/days`.
+- **Retry Loop Interface (Dynamic UX):**
+    - A toggle switch to **Enable Call Loop**.
+    - If active, displays a dynamic table where clicking a `+` icon appends a new retry sequence row:
+
+| Attempt # | Delay from Previous Attempt (Mins) | Assigned Prompt Tag |
+| --- | --- | --- |
+| 1 (Initial) | *Triggered by Stage rule* | `[Intro_Tag]` *(Drag & Drop)* |
+| 2 (Retry 1) | 15 Mins | `[Followup_Urgent]` *(Drag & Drop)* |
+| 3 (Retry 2) | 45 Mins | `[Final_Offer]` *(Drag & Drop)* |
+- **Prompt Assignment via Drag & Drop:** Users drag prompt block tags (created in Module 2) directly into the workflow sequence steps.
+
+### Module 4: Operational Guardrails (Guard Time & Calendars)
+
+To comply with telecom regulations and avoid poor customer experience, calls must not happen at unearthly hours.
+
+- **Date & Time Restrictions:**
+    - **Working Days Configuration:** Select specific days (e.g., Mon-Fri, Mon-Sat).
+    - **Time Windows:** Restrict bot execution to specific frames (e.g., Morning 08:00 AM - 10:00 AM, Evening 04:00 PM - 07:00 PM).
+- **Enhancement (Gap Filled - Queue Management):** If a stage transition happens at 11:30 PM, the system must **Queue** the lead and execute the call the next morning at the start of the allowed window (e.g., 08:00 AM).
+
+### Module 5: Lead List Execution (Bulk Upload & 1-by-1 Dialing)
+
+For leads not flowing automatically through standard system stages, users can execute manual batches.
+
+- **Bulk Upload Leads:** CSV/XLSX file uploader mapping Fields: `Phone`, `Name`, `Target Stage/Context`, `Assigned Prompt Tag`.
+- **Manual 1-by-1 Calling (Preview Dialing Grid):**
+    - An internal operational screen showing a queue of pending leads.
+    - Agents/Ops can view the lead profile and click a **"Trigger Bot Call"** button manually to process them one at a time.
+
+## 3. Data Architecture & Table Storage (Gap Filled)
+
+To ensure data received from the bot is properly stored in appropriate tables, we must capture both transactional and analytical data.
+
+### `bot_call_logs` (Master Transaction Table)
+
+Tracks the lifecycle of every single call attempt.
+
+- `call_id` (Primary Key)
+- `lead_id` / `application_id` (Foreign Key)
+- `workflow_id` / `campaign_id` (Foreign Key)
+- `attempt_number` (Integer: 1, 2, 3...)
+- `scheduled_at`, `initiated_at`, `ended_at` (Timestamps)
+- `call_status` (Enum: *Queued, Ringing, Connected, No Answer, Busy, Failed*)
+- `duration_seconds` (Integer)
+
+### `bot_call_payload_data` (Intent & Response Extraction Table)
+
+Stores structured information gathered by the AI bot during conversation parsing.
+
+- `payload_id` (Primary Key)
+- `call_id` (Foreign key pointing to `bot_call_logs`)
+- `customer_intent` (e.g., *Interested, Not Interested, Callback Requested, Incorrect Number*)
+- `callback_timestamp` (Timestamp - populated if customer asks to be called later)
+- `raw_transcript` (Text object of the conversation)
+- `ai_confidence_score` (Decimal)
+
+## 4. Reporting & Analytics
+
+Users must be able to export performance metrics to monitor conversion trends.
+
+- **Consolidated Global Dashboard:**
+    - Total Calls Dialed, Connected Rate (%), Answer Rate (%), Call Drop Rate.
+    - Total Cost incurred vs. Conversions assisted by the bot.
+- **Workflow-Level Reports:**
+    - Funnel view showing conversion rates per loop attempt (e.g., did Attempt 1 or Attempt 3 yield more positive intent?).
+    - Downloadable CSVs mapping individual lead IDs with their transcripts, durations, and system-identified intents.

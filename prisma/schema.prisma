@@ -1,0 +1,373 @@
+// Prisma schema for the Voice Bot Campaign Orchestration System.
+// Database: SQLite (file-based, zero-config for local development).
+// Learn more about Prisma schema: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// ---------------------------------------------------------------------------
+// GILE HIERARCHY (Group -> Institute -> Location, plus Education Type)
+// Module 1: Audience & Targeting Engine
+// ---------------------------------------------------------------------------
+
+model Group {
+  id        String   @id @default(cuid())
+  name      String   @unique
+  code      String   @unique
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  institutes   Institute[]
+  applications Application[]
+  stages       ApplicationStage[]
+
+  @@map("groups")
+}
+
+model Institute {
+  id        String   @id @default(cuid())
+  groupId   String   @map("group_id")
+  name      String
+  code      String   @unique
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  group        Group         @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  locations    Location[]
+  applications Application[]
+
+  @@unique([groupId, name])
+  @@index([groupId])
+  @@map("institutes")
+}
+
+model Location {
+  id          String   @id @default(cuid())
+  instituteId String   @map("institute_id")
+  state       String
+  city        String
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  institute    Institute     @relation(fields: [instituteId], references: [id], onDelete: Cascade)
+  applications Application[]
+
+  @@unique([instituteId, state, city])
+  @@index([instituteId])
+  @@map("locations")
+}
+
+model EducationType {
+  id        String   @id @default(cuid())
+  name      String   @unique
+  code      String   @unique
+  createdAt DateTime @default(now()) @map("created_at")
+
+  applications Application[]
+
+  @@map("education_types")
+}
+
+// Ordered funnel stage a lead/application can be in. Scoped to a Group when
+// the funnel differs by process (e.g. Allen/Aakash "Consent + Fee Receipt"),
+// or left group-less to represent a shared/global stage.
+model ApplicationStage {
+  id        String   @id @default(cuid())
+  groupId   String?  @map("group_id")
+  name      String
+  code      String   @unique
+  sortOrder Int      @map("sort_order")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  group        Group?        @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  applications Application[]
+
+  @@index([groupId])
+  @@map("application_stages")
+}
+
+// ---------------------------------------------------------------------------
+// LEAD / APPLICATION
+// The subject that a workflow rule evaluates against and that bot_call_logs
+// links back to via application_id.
+// ---------------------------------------------------------------------------
+
+enum LeadType {
+  NEW_LEAD
+  EXISTING_LEAD
+}
+
+enum ApplicationStatus {
+  INCOMPLETE
+  COMPLETE
+  RETENTION
+}
+
+// Where a lead/application record originated from.
+enum LeadSource {
+  SYSTEM
+  BULK_UPLOAD
+  MANUAL
+}
+
+model Application {
+  id                    String            @id @default(cuid())
+  studentName           String            @map("student_name")
+  customerName          String            @map("customer_name")
+  phone                 String
+  // GILE classification is optional: ad-hoc leads brought in via Module 5's
+  // bulk upload (CSV/XLSX of Phone/Name/Target Stage) aren't necessarily
+  // mapped into the Group/Institute/Location/Education-Type hierarchy yet.
+  groupId               String?           @map("group_id")
+  instituteId           String?           @map("institute_id")
+  locationId            String?           @map("location_id")
+  educationTypeId       String?           @map("education_type_id")
+  currentStageId        String            @map("current_stage_id")
+  leadType              LeadType
+  applicationStatus     ApplicationStatus @map("application_status")
+  pendingAmount         Float?            @map("pending_amount")
+  dueDate               DateTime?         @map("due_date")
+  source                LeadSource        @default(SYSTEM)
+  // The "Assigned Prompt Tag" mapped for this lead during bulk upload / manual
+  // entry, used as the default prompt for ad-hoc (non-workflow) dial attempts.
+  assignedPromptBlockId String?           @map("assigned_prompt_block_id")
+  createdAt             DateTime          @default(now()) @map("created_at")
+  updatedAt             DateTime          @updatedAt @map("updated_at")
+
+  group               Group?           @relation(fields: [groupId], references: [id])
+  institute           Institute?       @relation(fields: [instituteId], references: [id])
+  location            Location?        @relation(fields: [locationId], references: [id])
+  educationType       EducationType?   @relation(fields: [educationTypeId], references: [id])
+  currentStage        ApplicationStage @relation(fields: [currentStageId], references: [id])
+  assignedPromptBlock PromptBlock?     @relation(fields: [assignedPromptBlockId], references: [id])
+  callLogs            BotCallLog[]
+
+  @@index([groupId])
+  @@index([instituteId])
+  @@index([locationId])
+  @@index([educationTypeId])
+  @@index([currentStageId])
+  @@index([assignedPromptBlockId])
+  @@map("applications")
+}
+
+// ---------------------------------------------------------------------------
+// MODULE 2: MODULAR PROMPT BLOCK BUILDER
+// ---------------------------------------------------------------------------
+
+model PromptBlock {
+  id            String   @id @default(cuid())
+  name          String   @unique
+  textContent   String   @map("text_content")
+  // JSON-encoded string[] of variables referenced in textContent,
+  // e.g. ["student_name","institute_name","stage_name"]
+  variablesList String   @map("variables_list")
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  callLogs             BotCallLog[]
+  assignedApplications Application[]
+
+  @@map("prompt_blocks")
+}
+
+// ---------------------------------------------------------------------------
+// WHATSAPP TEMPLATES
+//
+// These are NOT authored in this system -- they mirror the read-only list
+// of pre-approved templates that Meta's WhatsApp Business Platform returns
+// once a business account registers/gets a template approved. A workflow's
+// "WhatsApp Message" node can only *select* one of these, never create or
+// edit a template's content.
+// ---------------------------------------------------------------------------
+
+enum WhatsAppTemplateCategory {
+  MARKETING
+  UTILITY
+  AUTHENTICATION
+}
+
+enum WhatsAppTemplateStatus {
+  APPROVED
+  PENDING
+  REJECTED
+}
+
+model WhatsAppTemplate {
+  id             String                   @id @default(cuid())
+  // Meta's own identifier for the template, as it would appear in the
+  // WhatsApp Manager / Graph API response.
+  metaTemplateId String                   @unique @map("meta_template_id")
+  name           String                   @unique
+  category       WhatsAppTemplateCategory
+  language       String                   @default("en_US")
+  status         WhatsAppTemplateStatus   @default(APPROVED)
+  // Rendered preview of the approved template body, incl. Meta-style
+  // numbered placeholders (e.g. "{{1}}") that get filled in at send time.
+  bodyPreview    String                   @map("body_preview")
+  createdAt      DateTime                 @default(now()) @map("created_at")
+
+  @@map("whatsapp_templates")
+}
+
+// ---------------------------------------------------------------------------
+// MODULE 3: RULE & WORKFLOW ENGINE (node-graph model)
+//
+// A workflow is authored as a directed graph of nodes (Filter, Trigger,
+// Gate, Delay, Action/Call) wired together with edges in a visual canvas,
+// rather than a single flat rule row. This lets a workflow branch into
+// parallel conditions (e.g. two Filter nodes both feeding a Gate) and
+// chain sequential steps (Delay -> Call -> Delay -> Call) freely, matching
+// the "sequential or parallel depending on the use case" requirement.
+// ---------------------------------------------------------------------------
+
+enum WorkflowTiming {
+  before
+  after
+  inactivity
+}
+
+enum WorkflowNodeType {
+  TRIGGER
+  FILTER
+  DELAY
+  ACTION_CALL
+  ACTION_WHATSAPP
+  ACTION_SMS
+  ACTION_EMAIL
+  ACTION_ASSIGN_AGENT
+  GATE_AND
+  GATE_OR
+}
+
+model WorkflowRule {
+  id        String   @id @default(cuid())
+  name      String   @unique
+  isActive  Boolean  @default(true) @map("is_active")
+  // When true (default), a matching *filtered* workflow suppresses catch-all
+  // / standard (unfiltered) workflows for that lead. Set false to run this
+  // scoped flow *in addition to* the standard flow.
+  suppressCatchAll Boolean @default(true) @map("suppress_catch_all")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  nodes    WorkflowNode[]
+  edges    WorkflowEdge[]
+  callLogs BotCallLog[]
+
+  @@map("workflow_rules")
+}
+
+model WorkflowNode {
+  id         String           @id @default(cuid())
+  workflowId String           @map("workflow_id")
+  type       WorkflowNodeType
+  positionX  Float            @map("position_x")
+  positionY  Float            @map("position_y")
+  // JSON-encoded, shape depends on `type`:
+  //  TRIGGER         -> { stageId, timing, delayMinutes }
+  //  FILTER          -> { groupId, instituteId, locationId, educationTypeId, leadTypes[], applicationStatuses[] }
+  //  DELAY           -> { minutes }
+  //  ACTION_CALL         -> { promptBlockId }
+  //  ACTION_WHATSAPP     -> { templateId }
+  //  ACTION_SMS          -> { body }
+  //  ACTION_EMAIL        -> { subject, body }
+  //  ACTION_ASSIGN_AGENT -> {}
+  //  GATE_AND/OR         -> {}
+  data       String           @default("{}")
+  createdAt  DateTime         @default(now()) @map("created_at")
+  updatedAt  DateTime         @updatedAt @map("updated_at")
+
+  workflow      WorkflowRule   @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+  outgoingEdges WorkflowEdge[] @relation("EdgeSource")
+  incomingEdges WorkflowEdge[] @relation("EdgeTarget")
+
+  @@index([workflowId])
+  @@map("workflow_nodes")
+}
+
+model WorkflowEdge {
+  id           String @id @default(cuid())
+  workflowId   String @map("workflow_id")
+  sourceNodeId String @map("source_node_id")
+  targetNodeId String @map("target_node_id")
+
+  workflow WorkflowRule @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+  source   WorkflowNode @relation("EdgeSource", fields: [sourceNodeId], references: [id], onDelete: Cascade)
+  target   WorkflowNode @relation("EdgeTarget", fields: [targetNodeId], references: [id], onDelete: Cascade)
+
+  @@unique([sourceNodeId, targetNodeId])
+  @@index([workflowId])
+  @@index([sourceNodeId])
+  @@index([targetNodeId])
+  @@map("workflow_edges")
+}
+
+// ---------------------------------------------------------------------------
+// DATA ARCHITECTURE: TRANSACTIONAL + ANALYTICAL CALL DATA
+// ---------------------------------------------------------------------------
+
+enum CallStatus {
+  QUEUED
+  RINGING
+  CONNECTED
+  NO_ANSWER
+  BUSY
+  FAILED
+}
+
+model BotCallLog {
+  id              String     @id @default(cuid())
+  applicationId   String     @map("application_id")
+  workflowId      String?    @map("workflow_id")
+  promptBlockId   String?    @map("prompt_block_id")
+  attemptNumber   Int        @default(1) @map("attempt_number")
+  status          CallStatus @default(QUEUED)
+  scheduledAt     DateTime?  @map("scheduled_at")
+  initiatedAt     DateTime?  @map("initiated_at")
+  endedAt         DateTime?  @map("ended_at")
+  durationSeconds Int?       @map("duration_seconds")
+  createdAt       DateTime   @default(now()) @map("created_at")
+  updatedAt       DateTime   @updatedAt @map("updated_at")
+
+  application Application         @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  workflow    WorkflowRule?       @relation(fields: [workflowId], references: [id])
+  promptBlock PromptBlock?        @relation(fields: [promptBlockId], references: [id])
+  payload     BotCallPayloadData?
+
+  @@index([applicationId])
+  @@index([workflowId])
+  @@index([status])
+  @@map("bot_call_logs")
+}
+
+enum CustomerIntent {
+  INTERESTED
+  NOT_INTERESTED
+  CALLBACK_REQUESTED
+  INCORRECT_NUMBER
+  UNKNOWN
+}
+
+model BotCallPayloadData {
+  id                String         @id @default(cuid())
+  callId            String         @unique @map("call_id")
+  customerIntent    CustomerIntent @default(UNKNOWN) @map("customer_intent")
+  callbackTimestamp DateTime?      @map("callback_timestamp")
+  rawTranscript     String         @map("raw_transcript")
+  // JSON-encoded Record<string, string> of variables captured/resolved
+  // during the call, e.g. {"pending_amount":"12000","due_date":"2026-07-15"}
+  variablesCaptured String         @map("variables_captured")
+  aiConfidenceScore Float?         @map("ai_confidence_score")
+  createdAt         DateTime       @default(now()) @map("created_at")
+
+  callLog BotCallLog @relation(fields: [callId], references: [id], onDelete: Cascade)
+
+  @@map("bot_call_payload_data")
+}

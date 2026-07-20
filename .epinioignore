@@ -1,0 +1,25 @@
+# Auto-created by gq-deploy. Epinio uses THIS file (not .gitignore) to choose what
+# to upload. Keep uploads to SOURCE — the buildpack installs deps + builds on Linux.
+# Uploading node_modules/build dirs ships native binaries that break the Linux build.
+node_modules/
+.git/
+dist/
+build/
+out/
+.next/
+.nuxt/
+.astro/
+.svelte-kit/
+target/
+vendor/
+__pycache__/
+.venv/
+venv/
+.tox/
+*.log
+.DS_Store
+# env files: their VALUES are applied as runtime config (gq-deploy auto-reads ./.env
+# and passes them to `epinio --env`), so the file itself must NOT ship in the upload.
+.env
+.env.*
+*.env
